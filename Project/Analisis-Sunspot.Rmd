@@ -1,0 +1,1391 @@
+---
+title: "Analisis Sunspot"
+author: "Kelompok 4 MPDW Paralel 1"
+date: "`r Sys.Date()`"
+output: rmdformats::readthedown
+editor_options: 
+  markdown: 
+    wrap: sentence
+---
+
+# Library
+
+```{r}
+library(forecast)
+library(graphics)
+library(rio)
+library(ggplot2)
+library(dplyr)
+library(stats)
+library(aTSA)
+library(MASS)
+library(car)
+library(knitr)
+library(rugarch)
+library(moments)
+library(e1071)
+library(caret)
+```
+
+Syntax di atas memuat package yang digunakan dalam analisis.
+forecast dipakai untuk membangun model (Arima(), ets()), membuat ramalan (forecast()), menghitung akurasi (accuracy()), dan diagnostik sisaan (checkresiduals()).
+stats dan graphics menyediakan fungsi ACF, PACF, dekomposisi, serta uji-uji statistik seperti Shapiro-Wilk, Ljung-Box, t-test, dan Fligner-Killeen.
+ggplot2 dan dplyr dipakai untuk visualisasi dan pengolahan data.
+tseries dipakai untuk uji ADF.
+car dipakai untuk Q-Q plot.
+lmtest dipakai untuk uji signifikansi parameter.
+moments dan e1071 dipakai untuk menghitung skewness dan kurtosis.
+knitr dipakai untuk menampilkan tabel.
+
+# Data
+
+```{r}
+data<-read.csv("D:/Kuliah/Semester 5/Metode Peramalan Deret Waktu/SN_d_tot_V2.0.csv", sep=";")
+colnames(data)<-c("Tahun", "Bulan", "Hari", "Desimal", "Sunspot", "SD", "Obs", "Def")
+data <- subset(data, (Tahun > 1926 | (Tahun == 1926 & Bulan >= 1)) & (Tahun < 2025 | (Tahun == 2025 & Bulan <= 12)))
+data
+```
+
+Data yang digunakan adalah jumlah sunspot harian dari SILSO (Sunspot Index and Long-term Solar Observations) dengan file SN_d_tot_V2.0.csv.
+
+Data dibaca dengan pemisah titik koma (sep = ";").
+Kolom diberi nama: Tahun, Bulan, Hari, Desimal (tahun dalam bentuk desimal), Sunspot (jumlah bintik matahari), SD (simpangan baku pengamatan), Obs (banyaknya pengamatan), dan Def (penanda data definitif).
+Fungsi subset() membatasi data pada periode 1 Januari 1926 hingga 31 Desember 2025.
+
+Data yang dianalisis terdiri atas 36.525 pengamatan harian selama 100 tahun (1926–2025).
+Rentang ini mencakup sekitar sembilan siklus matahari, sehingga cukup panjang untuk menangkap pola siklus sunspot.
+
+# Eksplorasi Data
+
+```{r}
+summary(data$Sunspot)
+```
+
+Fungsi summary() menampilkan nilai minimum, kuartil 1, median, rata-rata, kuartil 3, dan nilai maksimum dari jumlah sunspot harian.
+
+Jumlah sunspot harian berkisar antara 0 hingga 503, dengan rata-rata 93,47 dan median 75. Rata-rata yang lebih besar dari median menunjukkan sebaran data menjulur ke kanan.
+Artinya, sebagian besar hari memiliki jumlah sunspot rendah hingga sedang, dan hanya sedikit hari dengan jumlah sunspot sangat tinggi, yaitu saat puncak siklus.
+
+```{r}
+colSums(is.na(data))
+```
+
+colSums(is.na(data)) menghitung banyaknya nilai kosong (NA) pada setiap kolom.
+
+Seluruh kolom bernilai 0. Data tidak memiliki nilai hilang, sehingga tidak perlu dilakukan imputasi.
+
+```{r}
+plot(data$Desimal, data$Sunspot, 
+     type = "l", col = "gray50", 
+     xlab = "Year", ylab = "Sunspot", 
+     main = "Plot Data Mentah Sunspot (1926 - 2025)")
+```
+
+Data harian diplot dengan sumbu-x berupa tahun desimal dan sumbu-y berupa jumlah sunspot.
+
+Plot menunjukkan pola naik-turun yang berulang secara teratur, tetapi fluktuasi harian membuat grafik sangat padat dan sulit dibaca.
+Diperlukan agregasi data agar pola jangka panjang terlihat lebih jelas.
+
+```{r}
+data_bulanan <- aggregate(Sunspot ~ Tahun + Bulan, data = data, FUN = mean)
+data_bulanan <- data_bulanan[order(data_bulanan$Tahun, data_bulanan$Bulan), ]
+ts_bulanan <- ts(data_bulanan$Sunspot, start = c(1926, 1), frequency = 12)
+
+plot(ts_bulanan, 
+     type = "l", col = "black", lwd = 1.5,
+     xlab = "Year", ylab = "Rata-rata Sunspot", 
+     main = "Data Bulanan Sunspot (Januari 1926 - Desember 2025)")
+```
+
+Data harian dirata-ratakan per bulan dengan aggregate(), diurutkan berdasarkan tahun dan bulan, lalu diubah menjadi objek time series dengan ts().
+Data dimulai pada Januari 1926 dengan frekuensi 12. Hasilnya kemudian diplot.
+
+Setelah dirata-ratakan per bulan, fluktuasi harian berkurang dan pola siklus terlihat lebih jelas.
+Jumlah sunspot naik ke puncak lalu turun ke titik minimum secara berulang dengan jarak antarpuncak sekitar 11 tahun.
+
+```{r}
+data_tahunan <- aggregate(Sunspot ~ Tahun, data = data, FUN = mean)
+ts_tahunan <- ts(data_tahunan$Sunspot, start = 1926, frequency = 1)
+plot(ts_tahunan, 
+     type = "l", col = "black", lwd = 1.5,
+     xlab = "Year", ylab = "Average Sunspot", 
+     main = "Data Tahunan Sunspot (Januari 1926 - Desember 2025)")
+```
+
+Data harian dirata-ratakan per tahun, lalu diubah menjadi time series tahunan (frekuensi 1) dimulai tahun 1926. Data tahunan sebanyak 100 pengamatan ini yang selanjutnya digunakan dalam pemodelan.
+
+Plot tahunan memperlihatkan pola siklus yang paling halus dan jelas.
+Puncak tertinggi terjadi sekitar tahun 1957–1958.
+Amplitudo puncak berbeda-beda antarsiklus, sedangkan jarak antarpuncak relatif konsisten sekitar 11 tahun.
+Ini menjadi dasar penggunaan periode musiman s = 11.
+
+```{r}
+df_pola11 <- data.frame(
+  Tahun   = as.numeric(time(ts_tahunan)),
+  Sunspot = as.numeric(ts_tahunan)
+)
+
+tahun_awal <- min(df_pola11$Tahun)
+tahun_akhir <- max(df_pola11$Tahun)
+
+batas11 <- seq(
+  from = tahun_awal,
+  to   = tahun_akhir,
+  by   = 11
+)
+
+ggplot(df_pola11, aes(x = Tahun, y = Sunspot)) +
+  geom_vline(
+    xintercept = batas11,
+    linetype = "dashed",
+    colour = "steelblue",
+    linewidth = 0.5
+  ) +
+  geom_line(colour = "black", linewidth = 0.7) +
+  geom_point(colour = "black", size = 1.5) +
+  scale_x_continuous(
+    breaks = batas11,
+    minor_breaks = NULL
+  ) +
+  labs(
+    title = "Deret Waktu Sunspot dengan Pembatas Setiap 11 Tahun",
+    subtitle = "Garis putus-putus menunjukkan interval 11 tahun sejak 1926",
+    x = "Tahun",
+    y = "Rata-rata Sunspot"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    panel.grid.minor = element_blank()
+  )
+```
+
+Data tahunan disusun dalam bentuk data frame, kemudian dibuat urutan tahun setiap 11 tahun sejak 1926 menggunakan seq(..., by = 11).
+Plot dibuat dengan ggplot2:
+
+geom_line() dan geom_point() menggambar data.
+geom_vline() menambahkan garis putus-putus biru sebagai pembatas setiap 11 tahun.
+scale_x_continuous() menempatkan label sumbu-x tepat di garis pembatas.
+
+Setiap interval 11 tahun memuat kurang lebih satu pola naik-turun lengkap.
+Hal ini menguatkan adanya siklus sunspot sekitar 11 tahun (siklus Schwabe).
+Posisi puncak di setiap interval sedikit bergeser karena panjang siklus matahari tidak tepat 11 tahun, melainkan bervariasi sekitar 9–14 tahun.
+
+```{r}
+dec_sunspot <- decompose(ts_bulanan, type = "additive")
+plot(dec_sunspot)
+```
+
+decompose() dengan tipe aditif memecah data bulanan menjadi tiga komponen: trend, musiman (seasonal), dan acak (random).
+Hasilnya divisualisasikan dengan plot().
+
+Komponen trend menangkap pola siklus jangka panjang sekitar 11 tahun.
+Komponen musiman yang dihasilkan adalah pola 12 bulanan dengan amplitudo sangat kecil dibanding trend, sehingga pola dalam satu tahun tidak berperan penting.
+Komponen acak masih cukup besar, terutama pada periode puncak siklus.
+Dengan demikian, pola utama data sunspot adalah siklus multi-tahun, bukan musiman bulanan.
+
+```{r}
+harian <- data$Sunspot
+tahunan_vals <- as.numeric(data_tahunan$Sunspot)
+deskriptif <- function(x, label) {
+  data.frame(
+    Data    = label,
+    N       = length(x),
+    Min     = min(x),
+    Q1      = quantile(x, 0.25, names = FALSE),
+    Median  = median(x),
+    Mean    = mean(x),
+    Q3      = quantile(x, 0.75, names = FALSE),
+    Max     = max(x),
+    SD      = sd(x),
+    Skew    = skewness(x),
+    Kurtosis = moments::kurtosis(x)
+  )
+}
+
+tabel_deskriptif <- rbind(
+  deskriptif(harian,       "Harian (1926–2025)"),
+  deskriptif(tahunan_vals, "Tahunan (1926–2025)")
+)
+
+tabel_deskriptif[, 3:11] <- round(tabel_deskriptif[, 3:11], 3)
+rownames(tabel_deskriptif) <- NULL
+
+kable(tabel_deskriptif,
+      caption = "Statistik Deskriptif Sunspot: Harian vs Tahunan (1926–2025)")
+```
+
+Fungsi deskriptif() dibuat untuk menghitung jumlah data (N), minimum, Q1, median, rata-rata, Q3, maksimum, simpangan baku (SD), skewness, dan kurtosis.
+Fungsi ini diterapkan pada data harian dan data tahunan, hasilnya digabung dengan rbind(), dibulatkan tiga desimal, lalu ditampilkan dengan kable().
+
+Rata-rata data harian dan tahunan hampir sama, tetapi simpangan baku data tahunan lebih kecil.
+Agregasi tahunan berhasil meredam fluktuasi harian.
+Skewness yang turun dari 0,954 menjadi 0,537 menunjukkan data tahunan lebih simetris.
+Kurtosis data tahunan (2,275) lebih kecil dari 3, artinya sebarannya lebih landai dan memiliki lebih sedikit nilai ekstrem dibanding data harian.
+
+```{r}
+seasonplot(ts_tahunan, 
+           s = 11, 
+           main = "Seasonal Plot of Sunspot (11-Year Cycle)", 
+           ylab = "Sunspot",
+           xlab = "Year in the Cycle",
+           year.labels = TRUE, 
+           col = rainbow(10), 
+           pch = 19)
+```
+
+seasonplot() memotong data tahunan menjadi segmen-segmen 11 tahun (s = 11).
+Setiap segmen digambar sebagai satu garis berwarna, dengan sumbu-x menunjukkan posisi tahun dalam satu siklus.
+
+Garis-garis siklus memiliki bentuk yang mirip, menyerupai huruf U.
+Nilai sunspot tinggi di awal segmen, turun ke titik terendah sekitar tahun ke-6 hingga ke-7, lalu naik kembali di akhir segmen.
+Kesamaan bentuk ini menunjukkan adanya pola musiman dengan periode sekitar 11 tahun.
+Garis-garis tersebut tidak berimpit sempurna, karena tinggi puncak dan waktu terjadinya titik minimum berbeda antarsiklus.
+
+# Pembagian Training dan Testing Data
+
+```{r}
+ts_sunspot<-ts_tahunan
+n_total <- length(ts_sunspot)
+n_test <- 20
+n_train <- n_total - n_test
+
+train_data <- window(ts_sunspot, end = time(ts_sunspot)[n_train])
+test_data <- window(ts_sunspot, start = time(ts_sunspot)[n_train + 1])
+```
+
+```{r}
+plot(train_data, 
+     type = "l", col = "black", lwd = 1.5,
+     xlab = "Tahun", ylab = "Rata-rata Sunspot", 
+     main = "Data Training")
+```
+
+```{r}
+plot(test_data, 
+     type = "l", col = "black", lwd = 1.5,
+     xlab = "Tahun", ylab = "Rata-rata Sunspot", 
+     main = "Data Testing")
+```
+
+Data tahunan dibagi menjadi dua bagian menggunakan window():
+
+- Training: 80 tahun pertama (1926–2005), untuk membangun model.
+
+- Testing: 20 tahun terakhir (2006–2025), untuk menguji kemampuan peramalan model.
+
+Data training dan testing kemudian diplot secara terpisah.
+
+Data training mencakup sekitar tujuh siklus matahari, sehingga cukup bagi model untuk mempelajari pola siklus.
+Data testing mencakup hampir dua siklus (siklus 24 dan sebagian siklus 25).
+Data testing memiliki amplitudo puncak yang jauh lebih rendah dibanding beberapa siklus sebelumnya, sehingga menjadi tantangan bagi model.
+
+# Uji Stasioneritas
+
+## Uji Fligner-Killeen
+
+```{r}
+data$Periode <- cut(data$Tahun, 
+                         breaks = c(1925, 1950, 1975, 2000, 2025), 
+                         labels = c("1926-1950", "1951-1975", "1976-2000", "2001-2025"))
+
+fligner.test(Sunspot ~ Periode, data = data)
+```
+
+Data dibagi menjadi empat periode 25 tahunan menggunakan cut(), lalu dilakukan uji Fligner-Killeen untuk menguji kehomogenan ragam antarperiode.
+
+H0: ragam antarperiode sama (stasioner dalam ragam)
+
+H1: minimal ada satu periode dengan ragam berbeda
+
+Nilai p-value \< 2,2e-16 \< 0,05, sehingga H0 ditolak.
+Ragam jumlah sunspot berbeda antarperiode, atau dengan kata lain data tidak stasioner dalam ragam.
+Perlu dilakukan transformasi untuk menstabilkan ragam.
+
+## Uji ADF
+
+```{r}
+tseries::adf.test(train_data)
+```
+
+Uji Augmented Dickey-Fuller (ADF) dilakukan pada data training untuk menguji kestasioneran dalam rataan.
+
+H0: terdapat akar unit (tidak stasioner dalam rataan)
+
+H1: tidak terdapat akar unit (stasioner dalam rataan)
+
+Nilai p-value = 0,01 \< 0,05, sehingga H0 ditolak.
+Data training stasioner dalam rataan, sehingga tidak diperlukan differencing non-musiman (d = 0).
+Peringatan "p-value smaller than printed p-value" menunjukkan p-value sebenarnya lebih kecil dari 0,01.
+
+# Penanganan Ragam Tidak Stasioner
+
+```{r}
+train_log <- log(train_data)
+test_log <- log(test_data)
+
+plot.ts(train_log, type="l", col="black", main="Plot Data Log(Sunspot)")
+```
+
+Data training dan testing ditransformasi menggunakan logaritma natural (log()) untuk menstabilkan ragam.
+Data hasil transformasi kemudian diplot.
+
+Setelah transformasi log, perbedaan tinggi antara puncak dan lembah siklus menjadi lebih kecil, sehingga fluktuasi data lebih seragam sepanjang waktu.
+Transformasi ini dapat dilakukan karena seluruh rata-rata sunspot tahunan bernilai positif (minimum 3,605).
+
+```{r}
+tseries::adf.test(train_log)
+```
+
+Uji ADF diulang pada data hasil transformasi log.
+
+Nilai p-value = 0,01 \< 0,05, sehingga H0 ditolak.
+Data log tetap stasioner dalam rataan.
+
+```{r}
+df_log <- data.frame(
+  Tahun = as.numeric(time(train_log)),
+  Sunspot_Log = as.numeric(train_log)
+)
+
+df_log$Periode <- cut(df_log$Tahun, 
+                      breaks = 4, 
+                      labels = c("Periode 1", "Periode 2", "Periode 3", "Periode 4"))
+
+fligner.test(Sunspot_Log ~ Periode, data = df_log)
+```
+
+Data log training dibagi menjadi empat periode dengan panjang sama (breaks = 4), kemudian diuji kembali kehomogenan ragamnya.
+
+Nilai p-value = 0,5391 \> 0,05, sehingga H0 tidak ditolak.
+Ragam antarperiode sudah homogen, atau dengan kata lain data log sudah stasioner dalam ragam.
+Data log ini yang selanjutnya digunakan untuk pemodelan SARIMA.
+
+# Identifikasi Orde SARIMA
+
+## ACF dan PACF
+
+```{r}
+acf(train_log, lag.max = 55)
+```
+
+```{r}
+pacf(train_log, lag.max = 55)
+```
+
+Plot ACF dan PACF dibuat untuk data log training hingga lag 55 (lima siklus × 11 tahun), untuk mengidentifikasi orde AR dan MA.
+
+Data sudah stasioner dalam rataan, sehingga tidak dilakukan differencing (d = 0).
+Plot PACF menunjukkan nilai yang sangat besar pada lag 1 dan lag 2, lalu mengecil, sehingga dianggap cuts off setelah lag 2. Ini mengindikasikan komponen AR(2) (p = 2).
+Plot ACF tails off membentuk pola gelombang yang berulang sekitar setiap 10–11 lag, mengindikasikan q = 0 serta adanya pola musiman dengan periode sekitar 11.
+
+## Lag 11
+
+### Differencing
+
+```{r}
+D1 <- diff(train_log, lag = 11) 
+plot.ts(D1, lty=1, xlab="Waktu", ylab="Data Difference Seasonal 1 Sunspot", main="Plot Difference Seasonal")
+```
+
+Dilakukan differencing musiman dengan lag 11 menggunakan diff(train_log, lag = 11).
+Setiap nilai dikurangi nilai 11 tahun sebelumnya untuk menghilangkan pola siklus.
+Hasilnya diplot.
+
+Setelah differencing musiman, pola siklus 11 tahunan berkurang dan data berfluktuasi di sekitar nilai nol.
+Hal ini mengindikasikan differencing musiman satu kali (D = 1) dengan periode s = 11.
+
+### ACF setelah differencing musiman
+
+```{r}
+acf(D1, lag.max = 55, main = "ACF Setelah Differencing Musiman 11")
+```
+
+Plot ACF dibuat untuk data hasil differencing musiman lag 11, hingga lag 55.
+
+ACF cuts off setelah lag musiman pertama (lag 11), mengindikasikan komponen Seasonal MA dengan Q = 1 atau Q = 0. Pada lag-lag awal, ACF mengindikasikan komponen MA non-musiman q = 1.
+
+### PACF setelah differencing
+
+```{r}
+pacf(D1, lag.max = 55, main = "PACF Setelah Differencing Musiman 11")
+```
+
+Plot PACF dibuat untuk data hasil differencing musiman lag 11, hingga lag 55.
+
+PACF tails off pada lag musiman dan kelipatannya, mengindikasikan komponen Seasonal AR dengan P = 1. Pada lag-lag awal, PACF mengindikasikan komponen AR non-musiman p = 1 atau p = 2.
+
+## Lag 5
+
+```{r}
+D2 <- diff(train_log, lag = 5) 
+plot.ts(D2, lty=1, xlab="Waktu", ylab="Data Difference Seasonal Sunspot", main="Plot Difference Seasonal Lag 5")
+```
+
+```{r}
+acf(D2, lag.max = 55, main = "ACF Setelah Differencing Musiman 5")
+```
+
+```{r}
+pacf(D2, lag.max = 55, main = "PACF Setelah Differencing Musiman 5")
+```
+
+Dicoba differencing dengan lag 5 (sekitar setengah siklus 11 tahun), kemudian dibuat plot ACF dan PACF-nya.
+
+Meskipun differencing dilakukan berkali-kali, ACF pada lag 5 dan kelipatannya tetap melewati batas signifikansi.
+Periode 5 tidak cocok sebagai periode musiman model SARIMA, sehingga periode yang digunakan tetap s = 11. Plot PACF mengindikasikan P = 1.
+
+# Kandidat Model SARIMA
+
+```{r}
+model1<-Arima(train_log, order = c(1, 0, 0), seasonal = list(order = c(1, 1, 0), period = 11))
+summary(model1)
+```
+
+```{r}
+model2<-Arima(train_log, order = c(2, 0, 1), seasonal = list(order = c(1, 1, 0), period = 11))
+summary(model2)
+```
+
+```{r}
+model3<-Arima(train_log, order = c(0, 0, 1), seasonal = list(order = c(0, 1, 1), period = 11))
+summary(model3)
+```
+
+```{r}
+model4<-Arima(train_log, order = c(2, 0, 1), seasonal = list(order = c(1, 1, 1), period = 11))
+summary(model4)
+```
+
+```{r}
+model5<-Arima(train_log, order = c(1, 0, 1), seasonal = list(order = c(0, 1, 1), period = 11))
+summary(model5)
+```
+
+```{r}
+model6<-Arima(train_log, order = c(2, 0, 1), seasonal = list(order = c(0, 1, 1), period = 11))
+summary(model6)
+```
+
+Berdasarkan identifikasi ACF dan PACF, dibentuk enam kandidat model SARIMA menggunakan Arima() pada data log training, dengan d = 0, D = 1, dan periode 11. Setiap model ditampilkan dengan summary(), lalu nilai AIC, AICc, dan BIC keenam model dirangkum dalam satu tabel.
+
+```{r}
+data.frame(
+  Model = c("Model1", "Model2", "Model3", "Model4", "Model5", "Model6"),
+  AIC  = c(model1$aic, model2$aic, model3$aic, model4$aic, model5$aic, model6$aic),
+  AICc = c(model1$aicc, model2$aicc, model3$aicc, model4$aicc, model5$aicc, model6$aicc),
+  BIC  = c(model1$bic, model2$bic, model3$bic, model4$bic, model5$bic, model6$bic)
+)
+```
+
+Model 6, yaitu SARIMA(2,0,1)(0,1,1)[11], memiliki nilai AIC dan AICc terkecil, sehingga menjadi model terbaik berdasarkan kriteria informasi.
+
+# Signifikansi Dugaan Parameter SARIMA
+
+```{r}
+lmtest::coeftest(model1)
+```
+
+```{r}
+lmtest::coeftest(model2)
+```
+
+```{r}
+lmtest::coeftest(model3)
+```
+
+```{r}
+lmtest::coeftest(model4)
+```
+
+```{r}
+lmtest::coeftest(model5)
+```
+
+```{r}
+lmtest::coeftest(model6)
+```
+
+lmtest::coeftest() digunakan untuk menguji signifikansi setiap parameter model dengan uji-z.
+
+H0: parameter = 0 (tidak signifikan)
+
+H1: parameter ≠ 0 (signifikan)
+
+- Model 1: parameter sar1 tidak signifikan (p = 0,089).
+
+- Model 2: seluruh parameter signifikan.
+
+- Model 3: parameter sma1 tidak signifikan (p = 0,054).
+
+- Model 4: parameter sma1 tidak signifikan (p = 0,191).
+
+- Model 5: seluruh parameter signifikan.
+
+- Model 6: seluruh parameter signifikan (ar1, ar2, ma1, dan sma1 dengan p \< 0,05).
+
+Model 6 memiliki AIC terkecil sekaligus seluruh parameternya signifikan, sehingga SARIMA(2,0,1)(0,1,1)[11] dipilih sebagai model terbaik.
+Persamaan model dengan koefisien dugaannya:
+
+(1 − 1,2520B + 0,6211B²)(1 − B¹¹) ln(Yₜ) = (1 − 0,6040B)(1 − 0,4132B¹¹) eₜ
+
+# Diagnostik Residual SARIMA
+
+## Visual
+
+```{r}
+sisaan1 <- residuals(model1)
+car::qqPlot(sisaan1)
+plot(sisaan1, main = "Data Log(Sunspot)", ylab = "Log", xlab = "Tahun")
+acf(sisaan1)
+pacf(sisaan1)
+```
+
+```{r}
+sisaan2 <- residuals(model2)
+car::qqPlot(sisaan2)
+plot(sisaan2, main = "Data Log(Sunspot)", ylab = "Log", xlab = "Tahun")
+acf(sisaan2)
+pacf(sisaan2)
+```
+
+```{r}
+sisaan3 <- residuals(model3)
+car::qqPlot(sisaan3)
+plot(sisaan3, main = "Data Log(Sunspot)", ylab = "Log", xlab = "Tahun")
+acf(sisaan3)
+pacf(sisaan3)
+```
+
+```{r}
+sisaan4 <- residuals(model4)
+car::qqPlot(sisaan4)
+plot(sisaan4, main = "Data Log(Sunspot)", ylab = "Log", xlab = "Tahun")
+acf(sisaan4)
+pacf(sisaan4)
+```
+
+```{r}
+sisaan5 <- residuals(model5)
+car::qqPlot(sisaan5)
+plot(sisaan5, main = "Data Log(Sunspot)", ylab = "Log", xlab = "Tahun")
+acf(sisaan5)
+pacf(sisaan5)
+```
+
+```{r}
+sisaan6 <- residuals(model6)
+car::qqPlot(sisaan6)
+plot(sisaan6, main = "Data Log(Sunspot)", ylab = "Log", xlab = "Tahun")
+acf(sisaan6)
+pacf(sisaan6)
+```
+
+Untuk setiap model dibuat empat plot sisaan:
+
+Q-Q plot dengan car::qqPlot() untuk memeriksa normalitas.
+Plot sisaan terhadap waktu untuk memeriksa kehomogenan ragam.
+Plot ACF sisaan untuk memeriksa autokorelasi.
+Plot PACF sisaan untuk memeriksa autokorelasi parsial.
+
+Model 6 sebagai model terpilih:
+
+Q-Q plot menunjukkan sebagian besar titik mengikuti garis normal, tetapi terdapat beberapa titik yang menyimpang di bagian ekor, yaitu pengamatan ke-20 dan ke-30.
+Ini mengindikasikan sisaan tidak sepenuhnya menyebar normal.
+Plot sisaan terhadap waktu berfluktuasi di sekitar nol dengan lebar yang relatif stabil.
+Plot ACF dan PACF sisaan sebagian besar berada di dalam batas signifikansi, mengindikasikan tidak ada autokorelasi yang kuat.
+
+## Uji Formal
+
+```{r}
+for (i in 1:6) {
+  sisaan_i <- residuals(get(paste0("model", i)))
+  cat("\n========== Model", i, "==========\n\n")
+  cat("Shapiro-Wilk:\n")
+  print(shapiro.test(sisaan_i))
+  cat("\nLjung-Box (residual):\n")
+  print(Box.test(sisaan_i, type = "Ljung", lag = 22))
+  cat("\nLjung-Box (residual kuadrat):\n")
+  print(Box.test((sisaan_i)^2, type = "Ljung", lag = 22))
+  cat("\nt-test (mu = 0):\n")
+  print(t.test(sisaan_i, mu = 0, conf.level = 0.95))
+}
+```
+
+Perulangan for digunakan untuk menjalankan empat uji formal pada sisaan keenam model sekaligus.
+get(paste0("model", i)) mengambil objek model1 hingga model6 secara berurutan.
+Uji yang dilakukan:
+
+- Shapiro-Wilk - Sisaan menyebar normal terpenuhi jika p \> 0,05
+
+- Ljung-Box sisaan - (lag 22) Sisaan saling bebas terpenuhi jika p \> 0,05
+
+- Ljung-Box sisaan - kuadrat (lag 22) Ragam sisaan homogen terpenuhi jika p \> 0,05
+
+- t-test (μ = 0) - Nilai harapan sisaan = 0 terpenuhi jika p \> 0,05
+
+Seluruh model tidak memenuhi asumsi normalitas sisaan (p Shapiro-Wilk \< 0,05).
+Model 6 memenuhi asumsi sisaan saling bebas, ragam homogen, dan nilai harapan sisaan sama dengan nol.
+Asumsi normalitas yang tidak terpenuhi berpengaruh pada ketepatan selang kepercayaan ramalan, tetapi tidak memengaruhi nilai dugaan titik ramalan.
+
+# Overfitting
+
+```{r}
+overfit_ar <- Arima(train_log, order = c(3, 0, 1), seasonal = list(order = c(0, 1, 1), period = 11))
+summary(overfit_ar)
+```
+
+```{r}
+overfit_ma <- Arima(train_log, order = c(2, 0, 2), seasonal = list(order = c(0, 1, 1), period = 11))
+summary(overfit_ma)
+```
+
+```{r}
+overfit_sar <- Arima(train_log, order = c(2, 0, 1), seasonal = list(order = c(1, 1, 1), period = 11))
+summary(overfit_sar)
+```
+
+```{r}
+overfit_sma <- Arima(train_log, order = c(2, 0, 1), seasonal = list(order = c(0, 1, 2), period = 11))
+summary(overfit_sma)
+```
+
+```{r}
+lmtest::coeftest(model6)
+```
+
+```{r}
+lmtest::coeftest(overfit_ar)
+```
+
+```{r}
+lmtest::coeftest(overfit_ma)
+```
+
+```{r}
+lmtest::coeftest(overfit_sar)
+```
+
+```{r}
+lmtest::coeftest(overfit_sma)
+```
+
+```{r}
+c(Model_Awal = AIC(model6), 
+  Overfit_AR3 = AIC(overfit_ar), 
+  Overfit_MA1 = AIC(overfit_ma), 
+  Overfit_SAR2 = AIC(overfit_sar), 
+  Overfit_SMA1 = AIC(overfit_sma))
+```
+
+Overfitting dilakukan dengan menambah satu orde pada setiap komponen Model 6, untuk memeriksa apakah ada model yang lebih baik:
+
+- SARIMA(3,0,1)(0,1,1)[11]: menambah orde AR
+
+- SARIMA(2,0,2)(0,1,1)[11]: menambah orde MA
+
+- SARIMA(2,0,1)(1,1,1)[11]: menambah orde SAR
+
+- SARIMA(2,0,1)(0,1,2)[11]: menambah orde SMA
+
+Setiap model diuji signifikansi parameternya dengan coeftest(), lalu nilai AIC-nya dibandingkan dengan Model 6.
+
+Seluruh model overfitting memiliki AIC lebih besar dan memiliki parameter yang tidak signifikan.
+Dengan demikian, SARIMA(2,0,1)(0,1,1)[11] tetap menjadi model terbaik.
+
+# Akurasi Data Uji Model SARIMA
+
+## Nilai Ramalan
+
+```{r}
+ramalan_sarima = forecast::forecast(model6, 20)
+ramalan_sarima
+```
+
+```{r}
+prediksi_asli <- exp(ramalan_sarima$mean)
+batas_bawah_asli <- exp(ramalan_sarima$lower[, 2]) 
+batas_atas_asli <- exp(ramalan_sarima$upper[, 2])  
+
+aktual <- as.numeric(test_data)
+prediksi <- as.numeric(prediksi_asli)
+
+tabel_prediksi <- data.frame(
+  No = 1:length(aktual),
+  Aktual = aktual,
+  Prediksi = prediksi,
+  Error = aktual - prediksi
+)
+
+tabel_prediksi
+```
+
+forecast::forecast(model6, 20) meramalkan 20 tahun ke depan (2006–2025) dalam skala log, lengkap dengan selang kepercayaan 80% dan 95%.
+Hasil ramalan kemudian dikembalikan ke skala asli dengan exp() dan dibandingkan dengan data aktual testing dalam bentuk tabel Aktual, Prediksi, dan Error.
+
+Model SARIMA mampu mengikuti pola naik-turun siklus, tetapi cenderung meramalkan nilai yang jauh lebih tinggi dari data aktual.
+Error terbesar terjadi pada 2010–2013 (sekitar −74 hingga −93), saat model memprediksi puncak siklus sekitar 170. Puncak aktual siklus 24 hanya sekitar 113. Hal ini terjadi karena model belajar dari siklus-siklus sebelumnya yang memiliki puncak tinggi, sedangkan siklus 24 merupakan salah satu siklus terlemah dalam satu abad terakhir.
+
+## Plot Skala Log
+
+```{r}
+autoplot(ramalan_sarima, col="blue")
+```
+
+autoplot() menampilkan data log training beserta ramalan dan selang kepercayaannya.
+
+Pada skala log, ramalan membentuk pola siklus yang menyerupai data historis.
+Selang kepercayaan melebar seiring bertambahnya periode ramalan, menunjukkan ketidakpastian yang semakin besar untuk ramalan yang semakin jauh.
+
+## Plot Skala Asli
+
+```{r}
+tahun_awal <- 1926
+tahun_akhir_historis <- 2005 
+tahun_akhir_ramalan <- tahun_akhir_historis + length(ramalan_sarima$mean)
+
+prediksi_asli <- exp(ramalan_sarima$mean)
+batas_bawah   <- exp(ramalan_sarima$lower[, 2])
+batas_atas    <- exp(ramalan_sarima$upper[, 2])
+
+plot(ts_sunspot, type = "l", col = "black", lwd = 1.5,
+     xlim = c(tahun_awal, tahun_akhir_ramalan),
+     ylim = c(0, max(ts_sunspot, batas_atas) + 30),
+     main = "Peramalan Sunspot (1926 - Masa Depan)",
+     xlab = "Tahun", ylab = "Jumlah Sunspot")
+
+tahun_ramalan <- (tahun_akhir_historis + 1):tahun_akhir_ramalan
+
+polygon(c(tahun_ramalan, rev(tahun_ramalan)),
+        c(batas_bawah, rev(batas_atas)),
+        col = rgb(0, 0, 1, 0.2), border = NA)
+
+lines(tahun_ramalan, prediksi_asli, col = "blue", lwd = 2, lty = 2)
+
+abline(v = tahun_akhir_historis, col = "red", lty = 3, lwd = 2)
+
+legend("topleft", 
+       legend = c("Data Aktual", "Prediksi", "Batas 95%", "Akhir Data Train"),
+       col = c("black", "blue", "blue", "red"), 
+       lty = c(1, 2, 1, 3), lwd = c(1.5, 2, 10, 2),
+       fill = c(NA, NA, rgb(0,0,1,0.2), NA), border = NA, bty = "n")
+```
+
+Plot dibuat dengan fungsi dasar R:
+
+plot() menggambar data aktual 1926–2025.
+polygon() menggambar area selang kepercayaan 95% berwarna biru transparan.
+lines() menggambar garis ramalan putus-putus.
+abline() menambahkan garis merah pada tahun 2005 sebagai batas akhir data training.
+legend() menambahkan keterangan.
+
+Garis ramalan SARIMA berada di atas data aktual pada sebagian besar periode testing, terutama saat puncak siklus 24 (2011–2013) dan puncak siklus 25 (2022–2024).
+Selang kepercayaan 95% sangat lebar, hingga mencapai sekitar 680 di sekitar tahun 2023, karena selang dari skala log melebar secara eksponensial saat dikembalikan ke skala asli.
+Data aktual umumnya berada di dekat batas bawah selang, bahkan keluar di bawah batas bawah pada tahun-tahun minimum (2008–2010).
+Ini menunjukkan model cenderung overestimate.
+
+```{r}
+accuracy(prediksi_asli,test_data)
+```
+
+accuracy() menghitung ukuran kebaikan ramalan pada data testing, yaitu ME, RMSE, MAE, MPE, dan MAPE.
+
+Nilai RMSE sebesar 52,195 dan MAE sebesar 40,130 menunjukkan rata-rata kesalahan ramalan sekitar 40 unit sunspot.
+Nilai ME negatif (−39,349) menunjukkan model cenderung overestimate.
+MAPE sangat besar (222,97%) karena beberapa nilai aktual sangat kecil (sekitar 4 pada tahun minimum siklus), sehingga persentase kesalahannya membengkak.
+MAPE kurang tepat digunakan untuk data sunspot.
+
+```{r}
+aktual_test <- as.numeric(test_data)
+prediksi_test <- as.numeric(prediksi_asli)
+mae_model <- mean(abs(aktual_test - prediksi_test))
+naive_seasonal_errors <- diff(as.numeric(train_data), lag = 11)
+mae_naive_seasonal <- mean(abs(naive_seasonal_errors))
+
+mase_seasonal <- mae_model / mae_naive_seasonal
+cat("MASE (Seasonal Naive) :", mase_seasonal, "\n")
+```
+
+MASE (Mean Absolute Scaled Error) dihitung dengan membagi MAE model dengan MAE metode seasonal naive pada data training.
+Metode seasonal naive meramal dengan nilai 11 tahun sebelumnya (diff(..., lag = 11)).
+
+Nilai MASE sebesar 1,053 lebih dari 1. Artinya, pada data testing, kesalahan ramalan SARIMA sedikit lebih besar dibanding metode seasonal naive sederhana.
+Model SARIMA belum cukup baik dalam meramalkan data testing.
+
+# Model ETS
+
+```{r}
+train_ts11 <- ts(train_data, frequency = 11)
+
+model_ets <- tryCatch({
+  ets(train_ts11, model = "ZZZ")
+}, error = function(e) {
+  cat("ETS ZZZ gagal, beralih ke model AAA (Additive)...\n")
+  ets(train_ts11, model = "AAA")
+})
+summary(model_ets)
+```
+
+Model hybrid dibangun dalam dua tahap:
+
+Data dimodelkan dengan ETS.
+Sisaan ETS yang masih mengandung autokorelasi dimodelkan dengan SARIMA.
+
+Ramalan akhir merupakan penjumlahan ramalan kedua model.
+
+Tahap 1: Model ETS
+
+Data training dalam skala asli diubah menjadi time series dengan frekuensi 11 agar ETS mengenali pola musiman 11 tahunan.
+Fungsi ets() dengan model = "ZZZ" memilih secara otomatis kombinasi terbaik untuk tipe error, trend, dan musiman.
+tryCatch() berfungsi sebagai pengaman: jika model otomatis gagal, model beralih ke ETS aditif (AAA).
+
+Model terpilih adalah ETS(A,N,A), yaitu error aditif, tanpa trend, dan musiman aditif.
+
+α = 0,9999 menunjukkan level sangat responsif terhadap data terbaru.
+γ = 0,0001 menunjukkan pola musiman hampir tetap dari waktu ke waktu.
+Nilai indeks musiman (s) berkisar antara −77,88 hingga 94,74.
+Ini menggambarkan pola naik-turun sunspot dalam satu siklus 11 tahun.
+
+# Akurasi Data Uji Model ETS
+
+```{r}
+ramalan_ets <- forecast::forecast(model_ets, h = length(test_data))
+pred_ets <- as.numeric(ramalan_ets$mean)
+
+aktual_test <- as.numeric(test_data)
+naive_err_seasonal <- mean(abs(diff(as.numeric(train_data), lag = 11)))
+
+err_ets <- aktual_test - pred_ets
+rmse_ets <- sqrt(mean(err_ets^2))
+mae_ets  <- mean(abs(err_ets))
+mase_ets <- mae_ets / naive_err_seasonal
+
+rmse_ets
+mae_ets
+mase_ets
+```
+
+Model ETS digunakan untuk meramalkan 20 tahun ke depan (2006–2025), sepanjang data testing, menggunakan forecast::forecast() dengan h = length(test_data).
+Ramalan kemudian dibandingkan dengan data aktual testing.
+Ukuran akurasi dihitung secara manual:
+
+- RMSE: akar dari rata-rata kuadrat error.
+
+- MAE: rata-rata nilai mutlak error.
+
+- MASE: MAE model dibagi MAE metode seasonal naive lag 11 pada data training.
+
+Model ETS memiliki rata-rata kesalahan ramalan sekitar 15,5 unit sunspot pada data testing.
+Nilai MASE sebesar 0,4077 (\< 1) menunjukkan kesalahan ramalan ETS hanya sekitar 41% dari kesalahan metode seasonal naive.
+Akurasi ini sudah jauh lebih baik dibanding SARIMA (MASE 1,0532).
+Namun, akurasi yang baik belum cukup.
+Model juga harus memenuhi asumsi sisaan, sehingga perlu dilakukan diagnostik sisaan ETS.
+
+# Diagnostik Residual Model ETS
+
+## Visual
+
+```{r}
+sisaan_ets <- residuals(model_ets)
+checkresiduals(model_ets)
+```
+
+```{r}
+acf(residuals(model_ets), lag.max = 55)
+pacf(residuals(model_ets), lag.max = 55)
+```
+
+checkresiduals() menampilkan plot sisaan, ACF sisaan, histogram, dan uji Ljung-Box.
+Selanjutnya dilakukan uji formal Shapiro-Wilk, Ljung-Box (lag 22), t-test, dan Ljung-Box sisaan kuadrat.
+
+## Uji Formal
+
+```{r}
+shapiro.test(sisaan_ets)
+Box.test(sisaan_ets, type = "Ljung-Box", lag = 22)
+t.test(sisaan_ets, mu = 0)
+Box.test((sisaan_ets)^2, type = "Ljung-Box", lag = 22)
+```
+
+Sisaan ETS masih mengandung autokorelasi.
+Masih ada pola dalam data yang belum ditangkap oleh ETS, sehingga sisaan ETS perlu dimodelkan lebih lanjut dengan SARIMA.
+
+# Penanganan Asumsi Non-Autokorelasi
+
+## Model auto.arima
+
+```{r}
+res_ets    <- residuals(model_ets)
+res_ets_ts <- ts(as.numeric(res_ets), frequency = 5)
+
+model_auto <- auto.arima(res_ets_ts,
+                          seasonal      = TRUE,
+                          stepwise      = FALSE,
+                          approximation = FALSE)
+
+summary(model_auto)
+lmtest::coeftest(model_auto)
+AIC(model_auto)
+
+res_auto <- residuals(model_auto)
+Box.test(res_auto,   type = "Ljung", lag = 10)
+Box.test(res_auto,   type = "Ljung", lag = 22)
+Box.test(res_auto^2, type = "Ljung", lag = 22)
+shapiro.test(res_auto)
+t.test(res_auto, mu = 0)
+
+AIC(model_auto)
+```
+
+## Kandidat Model SARIMA
+
+```{r}
+res_ets <- residuals(model_ets)
+res_ets_ts <- ts(as.numeric(res_ets), frequency = 5)
+model_res_ets_v1 <- Arima(res_ets_ts, 
+                            order = c(0, 0, 1),
+                            seasonal = list(order = c(0, 0, 2), period = 5),
+                            include.mean = FALSE)
+
+summary(model_res_ets_v1)
+lmtest::coeftest(model_res_ets_v1)
+
+res_v1 <- residuals(model_res_ets_v1)
+Box.test(res_v1,   type = "Ljung", lag = 10)
+Box.test(res_v1,   type = "Ljung", lag = 22)
+Box.test(res_v1^2, type = "Ljung", lag = 22)
+shapiro.test(res_v1)
+t.test(res_v1, mu = 0)
+
+AIC(model_res_ets_v1)
+```
+
+```{r}
+model_res_ets_v2 <- Arima(res_ets_ts,
+                            order    = c(0, 0, 2),
+                            seasonal = list(order = c(0, 0, 2), period = 5),
+                            include.mean = FALSE)
+summary(model_res_ets_v2)
+lmtest::coeftest(model_res_ets_v2)
+res_v2 <- residuals(model_res_ets_v2)
+Box.test(res_v2,   type = "Ljung", lag = 10)
+Box.test(res_v2,   type = "Ljung", lag = 22)
+Box.test(res_v2^2, type = "Ljung", lag = 22)
+shapiro.test(res_v2)
+t.test(res_v2, mu = 0)
+AIC(model_res_ets_v2)
+```
+
+```{r}
+model_res_ets_v3 <- Arima(res_ets_ts,
+                            order    = c(0, 0, 3),
+                            seasonal = list(order = c(0, 0, 2), period = 5),
+                            include.mean = FALSE)
+summary(model_res_ets_v3)
+lmtest::coeftest(model_res_ets_v3)
+res_v3 <- residuals(model_res_ets_v3)
+Box.test(res_v3,   type = "Ljung", lag = 10)
+Box.test(res_v3,   type = "Ljung", lag = 22)
+Box.test(res_v3^2, type = "Ljung", lag = 22)
+shapiro.test(res_v3)
+t.test(res_v3, mu = 0)
+AIC(model_res_ets_v3)
+```
+
+```{r}
+model_res_ets_v4 <- Arima(res_ets_ts,
+                            order    = c(0, 0, 4),
+                            seasonal = list(order = c(0, 0, 2), period = 5),
+                            include.mean = FALSE)
+summary(model_res_ets_v4)
+lmtest::coeftest(model_res_ets_v4)
+res_v4 <- residuals(model_res_ets_v4)
+Box.test(res_v4,   type = "Ljung", lag = 10)
+Box.test(res_v4,   type = "Ljung", lag = 22)
+Box.test(res_v4^2, type = "Ljung", lag = 22)
+shapiro.test(res_v4)
+t.test(res_v4, mu = 0)
+AIC(model_res_ets_v4)
+```
+
+```{r}
+res_ets <- residuals(model_ets)
+res_ets_ts <- ts(as.numeric(res_ets), frequency = 5)
+model_res_ets_v5 <- Arima(res_ets_ts, 
+                            order = c(0, 0, 4),
+                            seasonal = list(order = c(0, 0, 2), period = 5),
+                            fixed = c(0, NA, NA, NA, NA, NA),
+                            include.mean = FALSE)
+
+summary(model_res_ets_v5)
+lmtest::coeftest(model_res_ets_v5)
+
+res_v5 <- residuals(model_res_ets_v5)
+Box.test(res_v5,   type = "Ljung", lag = 10)
+Box.test(res_v5,   type = "Ljung", lag = 22)
+Box.test(res_v5^2, type = "Ljung", lag = 22)
+shapiro.test(res_v5)
+t.test(res_v5, mu = 0)
+
+AIC(model_res_ets_v5)
+```
+
+Tahap 2: Kandidat Model SARIMA untuk Sisaan ETS
+
+Sisaan ETS diubah menjadi time series dengan frekuensi 5, yaitu sekitar setengah siklus 11 tahun.
+Sisaan kemudian dimodelkan dengan beberapa kandidat SARIMA tanpa konstanta (include.mean = FALSE), karena rata-rata sisaan sudah mendekati nol.
+Setiap kandidat diuji signifikansi parameternya dan diperiksa asumsi sisaannya: Ljung-Box lag 10 dan 22, Ljung-Box sisaan kuadrat, Shapiro-Wilk, dan t-test.
+
+Pada model v5, argumen fixed = c(0, NA, NA, NA, NA, NA) digunakan untuk menetapkan koefisien ma1 bernilai 0, sedangkan parameter lainnya (NA) tetap diduga.
+Cara ini membuang parameter yang tidak signifikan tanpa mengubah struktur model.
+
+Model v5 memiliki AIC terkecil.
+Parameter ma2, ma3, ma4, dan sma2 signifikan pada taraf 5%, dan sma1 signifikan pada taraf 10% (p = 0,055).
+Seluruh asumsi sisaan terpenuhi:
+
+Ljung-Box lag 22: p = 0,672 Ljung-Box kuadrat: p = 0,482 Shapiro-Wilk: p = 0,873 t-test: p = 0,958
+
+Dengan demikian, model hybrid yang digunakan adalah ETS(A,N,A) + SARIMA(0,0,4)(0,0,2)[5] dengan ma1 = 0.
+
+# Perbandingan Model SARIMA dan ETS-SARIMA Hybrid
+
+## Akurasi Data Training
+
+```{r}
+aktual_train       <- as.numeric(train_data)
+naive_err_seasonal <- mean(abs(diff(aktual_train, lag = 11)))
+
+hitung_metrik <- function(pred, aktual, denom) {
+  valid <- !is.na(pred) & !is.na(aktual)
+  err   <- aktual[valid] - pred[valid]
+  c(RMSE = sqrt(mean(err^2)),
+    MAE  = mean(abs(err)),
+    MASE = mean(abs(err)) / denom)
+}
+
+fitted_sarima      <- exp(as.numeric(fitted(model6)))
+fitted_ets_sarima  <- as.numeric(fitted(model_ets)) + as.numeric(fitted(model_res_ets_v5))
+
+metrik_tr_sarima     <- hitung_metrik(fitted_sarima,     aktual_train, naive_err_seasonal)
+metrik_tr_ets_sarima <- hitung_metrik(fitted_ets_sarima, aktual_train, naive_err_seasonal)
+
+tabel_train <- data.frame(
+  Model = c("SARIMA(2,0,1)(0,1,1)[11]", "ETS-SARIMA Hybrid"),
+  RMSE  = round(c(metrik_tr_sarima["RMSE"], metrik_tr_ets_sarima["RMSE"]), 3),
+  MAE   = round(c(metrik_tr_sarima["MAE"],  metrik_tr_ets_sarima["MAE"]),  3),
+  MASE  = round(c(metrik_tr_sarima["MASE"], metrik_tr_ets_sarima["MASE"]), 4)
+)
+
+rownames(tabel_train) <- NULL
+
+kable(tabel_train,
+      caption = "Metrik In-Sample Fit pada Data Training (1937–2005)")
+```
+
+Fungsi hitung_metrik() dibuat untuk menghitung RMSE, MAE, dan MASE dengan membuang nilai NA terlebih dahulu.
+Penyebut MASE yang digunakan sama untuk kedua model (MAE seasonal naive lag 11), sehingga perbandingan adil.
+
+Nilai dugaan (fitted) SARIMA dikembalikan ke skala asli dengan exp().
+Nilai dugaan hybrid diperoleh dari penjumlahan nilai dugaan ETS dan nilai dugaan model sisaan.
+
+Pada data training, model hybrid memiliki nilai RMSE, MAE, dan MASE yang lebih kecil.
+Model hybrid lebih mampu mengikuti pola data historis dibanding SARIMA.
+Kedua model memiliki MASE \< 1, artinya keduanya lebih baik daripada metode seasonal naive pada data training.
+
+## Akurasi Data Testing
+
+```{r}
+fc_ets_te   <- forecast::forecast(model_ets, h = length(test_data))
+fc_res_te   <- forecast::forecast(model_res_ets_v5, h = length(test_data))
+
+pred_ets_sarima <- as.numeric(fc_ets_te$mean) + as.numeric(fc_res_te$mean)
+pred_ets_hybrid <- pred_ets_sarima
+
+aktual_test        <- as.numeric(test_data)
+naive_err_seasonal <- mean(abs(diff(as.numeric(train_data), lag = 11)))
+
+pred_sarima     <- as.numeric(prediksi_asli)
+pred_ets_sarima <- as.numeric(pred_ets_hybrid)
+
+metrik_te_sarima     <- hitung_metrik(pred_sarima,     aktual_test, naive_err_seasonal)
+metrik_te_ets_sarima <- hitung_metrik(pred_ets_sarima, aktual_test, naive_err_seasonal)
+
+tabel_test <- data.frame(
+  Model = c("SARIMA(2,0,1)(0,1,1)[11]", "ETS-SARIMA Hybrid"),
+  RMSE  = round(c(metrik_te_sarima["RMSE"], metrik_te_ets_sarima["RMSE"]), 3),
+  MAE   = round(c(metrik_te_sarima["MAE"],  metrik_te_ets_sarima["MAE"]),  3),
+  MASE  = round(c(metrik_te_sarima["MASE"], metrik_te_ets_sarima["MASE"]), 4)
+)
+
+rownames(tabel_test) <- NULL
+
+kable(tabel_test,
+      caption = "Metrik Out-of-Sample pada Data Testing (2006–2025)")
+```
+
+Ramalan hybrid untuk 20 tahun (2006–2025) diperoleh dari penjumlahan ramalan ETS dan ramalan model sisaan.
+Ramalan hybrid dan ramalan SARIMA (skala asli) dibandingkan dengan data aktual testing menggunakan fungsi hitung_metrik().
+
+Pada data testing, model hybrid jauh lebih unggul.
+RMSE turun sekitar 63% dan MAE turun sekitar 63% dibanding SARIMA.
+Nilai MASE hybrid sebesar 0,3916 menunjukkan kesalahan ramalannya hanya sekitar 39% dari kesalahan metode seasonal naive.
+Sebaliknya, MASE SARIMA lebih dari 1. Model hybrid lebih baik dalam meramalkan data yang belum pernah dilihat model.
+
+## Uji Asumsi Residual
+
+```{r}
+ekstrak_diagnostik_tahunan <- function(model, nama) {
+  res <- residuals(model)
+  res <- as.numeric(res)
+  res <- res[!is.na(res)]
+  
+  data.frame(
+    Model   = nama,
+    LB      = Box.test(res,   type = "Ljung", lag = 22)$p.value,
+    Shapiro = shapiro.test(res)$p.value,
+    ARCH    = Box.test(res^2, type = "Ljung", lag = 22)$p.value,
+    T_Test  = t.test(res, mu = 0)$p.value
+  )
+}
+
+res_ets_sarima <- residuals(model_res_ets_v5)
+
+baris_ets_sarima <- data.frame(
+  Model   = "ETS-SARIMA Hybrid",
+  LB      = Box.test(res_ets_sarima,   type = "Ljung", lag = 22)$p.value,
+  Shapiro = shapiro.test(res_ets_sarima)$p.value,
+  ARCH    = Box.test(res_ets_sarima^2, type = "Ljung", lag = 22)$p.value,
+  T_Test  = t.test(res_ets_sarima, mu = 0)$p.value
+)
+
+tabel_diag <- rbind(
+  ekstrak_diagnostik_tahunan(model6, "SARIMA(2,0,1)(0,1,1)[11]"),
+  baris_ets_sarima
+)
+
+tabel_diag[, 2:5] <- round(tabel_diag[, 2:5], 3)
+
+kable(tabel_diag,
+      caption = "Diagnostik Residual Model")
+```
+
+Fungsi ekstrak_diagnostik_tahunan() dibuat untuk mengambil p-value dari empat uji asumsi sisaan, yaitu Ljung-Box, Shapiro-Wilk, Ljung-Box sisaan kuadrat (ARCH), dan t-test.
+Untuk model hybrid, sisaan yang diuji adalah sisaan dari model SARIMA pada sisaan ETS, karena merupakan sisaan akhir dari model gabungan.
+Hasil kedua model ditampilkan dalam satu tabel.
+
+Model SARIMA melanggar asumsi normalitas sisaan, sedangkan model ETS-SARIMA hybrid memenuhi seluruh asumsi sisaan: saling bebas, menyebar normal, ragam homogen, dan nilai harapan nol.
+
+## Perbandingan Forecasting pada Data Uji SARIMA dan ETS-SARIMA Hybrid
+
+```{r}
+annual <- data.frame(
+  Year    = c(as.numeric(time(train_data)), as.numeric(time(test_data))),
+  Sunspot = c(as.numeric(train_data), as.numeric(test_data))
+)
+
+yrs_test <- as.numeric(time(test_data))
+
+preds_2 <- list(
+  "SARIMA(2,0,1)(0,1,1)[11]" = as.numeric(prediksi_asli), 
+  "ETS-SARIMA hybrid"         = as.numeric(pred_ets_hybrid)
+)
+
+long_2 <- do.call(rbind, lapply(names(preds_2), function(nm)
+  data.frame(Year = yrs_test, Model = nm, Nilai = preds_2[[nm]])))
+
+dh <- subset(data.frame(Year = annual$Year, Nilai = annual$Sunspot), Year >= 1990)
+
+ggplot() +
+  geom_line(data = dh,     aes(Year, Nilai), linewidth = 1.2, color = "black") +
+  geom_line(data = long_2, aes(Year, Nilai, color = Model), linewidth = 0.9) +
+  geom_vline(xintercept = max(as.numeric(time(train_data))),
+             linetype = "dotted", color = "red") +
+  labs(title    = "SARIMA(2,0,1)(0,1,1)[11] vs ETS-SARIMA hybrid",
+       subtitle = "Garis hitam = aktual; garis berwarna = prediksi (2006–2025)",
+       x = "Tahun", y = "Sunspot", color = NULL) +
+  theme_minimal(base_size = 11) +
+  theme(legend.position = "bottom")
+```
+
+```{r}
+ggplot() +
+  geom_line(data = dh,     aes(Year, Nilai), linewidth = 1, color = "black") +
+  geom_line(data = long_2, aes(Year, Nilai, color = Model), linewidth = 0.9) +
+  geom_vline(xintercept = max(as.numeric(time(train_data))),
+             linetype = "dotted", color = "red") +
+  facet_wrap(~ Model, ncol = 2) +
+  labs(title = "SARIMA(2,0,1)(0,1,1)[11] vs ETS-SARIMA hybrid",
+       x = "Tahun", y = "Sunspot") +
+  theme_minimal(base_size = 11) +
+  theme(legend.position = "none")
+```
+
+Ramalan kedua model disusun dalam format data panjang (long format) menggunakan lapply() dan do.call(rbind, ...), agar setiap model dapat diberi warna berbeda dalam ggplot2.
+Data aktual ditampilkan mulai tahun 1990 agar periode testing terlihat lebih jelas.
+Garis merah putus-putus menandai batas akhir data training.
+Plot kedua menampilkan hal yang sama, tetapi dipisah per model menggunakan facet_wrap().
+
+Ramalan SARIMA naik lebih cepat dan membentuk puncak sekitar 170 pada 2011–2013, jauh di atas puncak aktual siklus 24 (sekitar 113 pada 2014).
+SARIMA juga overestimate pada fase naik siklus 25 (2020–2024).
+Ramalan hybrid membentuk puncak sekitar 138 pada 2013, lebih dekat dengan puncak aktual, dan mengikuti data aktual dengan sangat baik pada fase turun 2015–2018 serta puncak siklus 25 (2022–2025).
+Kelemahan model hybrid terlihat pada tahun-tahun minimum (2008–2009 dan 2018–2020), saat ramalannya bernilai negatif, padahal jumlah sunspot tidak mungkin negatif.
+Secara keseluruhan, ramalan hybrid lebih dekat dengan data aktual dibanding SARIMA.
+
+## Plot Data Keseluruhan
+
+```{r}
+annual <- data.frame(
+  Year    = c(as.numeric(time(train_data)), as.numeric(time(test_data))),
+  Sunspot = c(as.numeric(train_data), as.numeric(test_data))
+)
+
+years_train <- as.numeric(time(train_data))
+years_test  <- as.numeric(time(test_data))
+
+fitted_sarima    <- exp(as.numeric(fitted(model6)))           
+fitted_ets_arima <- as.numeric(fitted(model_ets)) + 
+                    as.numeric(fitted(model_res_ets_v5))     
+
+fc_sarima   <- as.numeric(prediksi_asli)      
+fc_ets_arm  <- as.numeric(pred_ets_hybrid)   
+
+long_fit <- rbind(
+  data.frame(Year = years_train, Model = "SARIMA(2,0,1)(0,1,1)[11]",
+             Nilai = fitted_sarima,    Type = "Fitted"),
+  data.frame(Year = years_train, Model = "ETS-SARIMA hybrid",
+             Nilai = fitted_ets_arima, Type = "Fitted")
+)
+
+long_fc <- rbind(
+  data.frame(Year = years_test, Model = "SARIMA(2,0,1)(0,1,1)[11]",
+             Nilai = fc_sarima,  Type = "Forecast"),
+  data.frame(Year = years_test, Model = "ETS-SARIMA hybrid",
+             Nilai = fc_ets_arm, Type = "Forecast")
+)
+
+long_all <- rbind(long_fit, long_fc)
+
+ggplot() +
+  geom_line(data = annual, aes(Year, Sunspot),
+            linewidth = 1.1, color = "black", alpha = 0.7) +
+  geom_line(data = long_all,
+            aes(Year, Nilai, color = Model, linetype = Type),
+            linewidth = 0.85) +
+  geom_vline(xintercept = max(years_train),
+             linetype = "dotted", color = "red", linewidth = 0.8) +
+  scale_linetype_manual(
+    values = c("Fitted" = "solid", "Forecast" = "dashed")
+  ) +
+  labs(
+    title    = "SARIMA(2,0,1)(0,1,1)[11] vs ETS-SARIMA hybrid (1926–2025)",
+    subtitle = "Hitam = aktual; solid = fitted; dashed = forecast; merah = batas training/testing",
+    x = "Tahun", y = "Sunspot",
+    color = NULL, linetype = NULL
+  ) +
+  theme_minimal(base_size = 11) +
+  theme(legend.position = "bottom")
+```
+
+Plot ini menampilkan data aktual 1926–2025 bersama nilai dugaan (fitted) kedua model pada periode training (garis utuh) dan ramalan pada periode testing (garis putus-putus).
+Jenis garis diatur dengan scale_linetype_manual().
+
+Pada periode training, kedua model mampu mengikuti pola siklus data aktual dengan baik.
+SARIMA beberapa kali meleset cukup jauh, misalnya terlalu rendah pada puncak 1937–1938 dan 1947–1949, serta terlalu tinggi pada puncak 1957. Model hybrid lebih konsisten mengikuti data aktual, sesuai dengan nilai RMSE training-nya yang lebih kecil.
+Pada periode testing, perbedaan kedua model terlihat jelas: ramalan hybrid lebih dekat dengan data aktual, sedangkan SARIMA menyimpang ke atas.
+Berdasarkan akurasi dan pemenuhan asumsi, model ETS-SARIMA hybrid dipilih sebagai model terbaik untuk meramalkan jumlah sunspot.
+
+# Forecasting 11 Tahun ke Depan
+
+```{r}
+h <- 11
+
+fc_ets <- forecast::forecast(model_ets, h = h)
+fc_res <- forecast::forecast(model_res_ets_v5, h = h)
+
+pred_hybrid <- as.numeric(fc_ets$mean) + as.numeric(fc_res$mean)
+
+se_ets   <- (as.numeric(fc_ets$upper[, 2]) - as.numeric(fc_ets$lower[, 2])) / (2 * 1.96)
+se_res   <- (as.numeric(fc_res$upper[, 2]) - as.numeric(fc_res$lower[, 2])) / (2 * 1.96)
+se_comb  <- sqrt(se_ets^2 + se_res^2)
+
+ci_lower <- pred_hybrid - 1.96 * se_comb
+ci_upper <- pred_hybrid + 1.96 * se_comb
+
+pred_hybrid <- pmax(pred_hybrid, 0)
+ci_lower    <- pmax(ci_lower, 0)
+
+tahun_forecast <- 2026:2036
+
+tabel_forecast <- data.frame(
+  Tahun    = tahun_forecast,
+  Ramalan  = round(pred_hybrid, 2),
+  CI_bawah = round(ci_lower, 2),
+  CI_atas  = round(ci_upper, 2)
+)
+
+print(tabel_forecast)
+```
+
+Model ETS dan model sisaan masing-masing digunakan untuk meramalkan 11 tahun ke depan (satu siklus penuh).
+Ramalan hybrid adalah penjumlahan keduanya.
+Selang kepercayaan 95% dihitung dengan langkah berikut:
+
+Simpangan baku masing-masing model diperoleh dari lebar selang 95%, yaitu (batas atas − batas bawah) / (2 × 1,96).
+Simpangan baku gabungan dihitung dengan √(SE_ETS² + SE_sisaan²), dengan asumsi kedua komponen saling bebas.
+Selang kepercayaan = ramalan ± 1,96 × SE gabungan.
+
+Fungsi pmax(..., 0) mengganti nilai negatif menjadi 0, karena jumlah sunspot tidak mungkin negatif.
+
+Jumlah sunspot diramalkan terus menurun setelah puncak siklus 25 dan mencapai titik minimum sekitar tahun 2028–2030.
+Setelah itu, siklus 26 diperkirakan dimulai dengan kenaikan sunspot dan mencapai puncak sekitar tahun 2033 dengan rata-rata sekitar 138, lalu menurun kembali hingga 2036. Ramalan bernilai 0 pada 2028–2029 merupakan hasil pembatasan nilai negatif, yang menandakan periode aktivitas matahari sangat rendah.
+Selang kepercayaan semakin lebar untuk tahun yang semakin jauh, menunjukkan ketidakpastian ramalan jangka panjang semakin besar.
+
+```{r}
+h <- 11
+
+fc_ets <- forecast::forecast(model_ets, h = h)
+fc_res <- forecast::forecast(model_res_ets_v5, h = h)
+
+pred_hybrid <- as.numeric(fc_ets$mean) + as.numeric(fc_res$mean)
+
+se_ets  <- (as.numeric(fc_ets$upper[, 2]) - as.numeric(fc_ets$lower[, 2])) / (2 * 1.96)
+se_res  <- (as.numeric(fc_res$upper[, 2]) - as.numeric(fc_res$lower[, 2])) / (2 * 1.96)
+se_comb <- sqrt(se_ets^2 + se_res^2)
+
+ci_lower_80 <- pred_hybrid - 1.28 * se_comb
+ci_upper_80 <- pred_hybrid + 1.28 * se_comb
+ci_lower_95 <- pred_hybrid - 1.96 * se_comb
+ci_upper_95 <- pred_hybrid + 1.96 * se_comb
+
+pred_hybrid <- pmax(pred_hybrid, 0)
+ci_lower_80 <- pmax(ci_lower_80, 0)
+ci_lower_95 <- pmax(ci_lower_95, 0)
+
+fc_hybrid <- structure(
+  list(
+    mean  = ts(pred_hybrid, start = 2026, frequency = 1),
+    lower = cbind(`80%` = ci_lower_80,
+                  `95%` = ci_lower_95),
+    upper = cbind(`80%` = ci_upper_80,
+                  `95%` = ci_upper_95),
+    level = c(80, 95),
+    x     = ts_sunspot,
+    method = "ETS-SARIMA Hybrid",
+    series = "Sunspot"
+  ),
+  class = "forecast"
+)
+
+autoplot(fc_hybrid) +
+  labs(title = "Peramalan Sunspot 2026–2036 (ETS-SARIMA Hybrid)",
+       x = "Tahun", y = "Jumlah Sunspot") +
+  theme_minimal()
+```
+
+Perhitungan ramalan diulang dengan tambahan selang kepercayaan 80% (z = 1,28).
+Hasilnya disusun secara manual menjadi objek ber-class forecast menggunakan structure(), berisi nilai ramalan, batas bawah dan atas (80% dan 95%), serta data historis.
+Dengan cara ini, ramalan hybrid dapat diplot langsung menggunakan autoplot().
+
+Plot menunjukkan data historis 1926–2025 diikuti ramalan 2026–2036.
+Pita biru gelap menunjukkan selang kepercayaan 80% dan pita biru terang menunjukkan selang 95%.
+Ramalan membentuk pola satu siklus penuh, yaitu turun ke minimum lalu naik ke puncak siklus 26, yang konsisten dengan pola siklus 11 tahunan pada data historis.

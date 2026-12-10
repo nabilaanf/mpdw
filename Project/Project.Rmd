@@ -44,7 +44,7 @@ colSums(is.na(data))
 ```{r}
 plot(data$Desimal, data$Sunspot, 
      type = "l", col = "gray50", 
-     xlab = "Tahun", ylab = "Sunspot", 
+     xlab = "Year", ylab = "Sunspot", 
      main = "Plot Data Mentah Sunspot (1926 - 2025)")
 ```
 ```{r}
@@ -56,7 +56,7 @@ ts_bulanan <- ts(data_bulanan$Sunspot, start = c(1926, 1), frequency = 12)
 ```{r}
 plot(ts_bulanan, 
      type = "l", col = "black", lwd = 1.5,
-     xlab = "Tahun", ylab = "Rata-rata Sunspot", 
+     xlab = "Year", ylab = "Rata-rata Sunspot", 
      main = "Data Bulanan Sunspot (Januari 1926 - Desember 2025)")
 ```
 ```{r}
@@ -64,19 +64,95 @@ data_tahunan <- aggregate(Sunspot ~ Tahun, data = data, FUN = mean)
 ts_tahunan <- ts(data_tahunan$Sunspot, start = 1926, frequency = 1)
 plot(ts_tahunan, 
      type = "l", col = "black", lwd = 1.5,
-     xlab = "Tahun", ylab = "Rata-rata Sunspot", 
+     xlab = "Year", ylab = "Average Sunspot", 
      main = "Data Tahunan Sunspot (Januari 1926 - Desember 2025)")
 ```
+```{r}
+# Data untuk plot
+df_pola11 <- data.frame(
+  Tahun   = as.numeric(time(ts_tahunan)),
+  Sunspot = as.numeric(ts_tahunan)
+)
+
+# Batas interval 11 tahun, dimulai dari awal data
+tahun_awal <- min(df_pola11$Tahun)
+tahun_akhir <- max(df_pola11$Tahun)
+
+batas11 <- seq(
+  from = tahun_awal,
+  to   = tahun_akhir,
+  by   = 11
+)
+
+ggplot(df_pola11, aes(x = Tahun, y = Sunspot)) +
+  geom_vline(
+    xintercept = batas11,
+    linetype = "dashed",
+    colour = "steelblue",
+    linewidth = 0.5
+  ) +
+  geom_line(colour = "black", linewidth = 0.7) +
+  geom_point(colour = "black", size = 1.5) +
+  scale_x_continuous(
+    breaks = batas11,
+    minor_breaks = NULL
+  ) +
+  labs(
+    title = "Deret Waktu Sunspot dengan Pembatas Setiap 11 Tahun",
+    subtitle = "Garis putus-putus menunjukkan interval 11 tahun sejak 1926",
+    x = "Tahun",
+    y = "Rata-rata Sunspot"
+  ) +
+  theme_minimal() +
+  theme(
+    axis.text.x = element_text(angle = 45, hjust = 1),
+    panel.grid.minor = element_blank()
+  )
+```
+
+
 ```{r}
 dec_sunspot <- decompose(ts_bulanan, type = "additive")
 plot(dec_sunspot)
 ```
+
+```{r}
+harian <- data$Sunspot
+tahunan_vals <- as.numeric(data_tahunan$Sunspot)
+deskriptif <- function(x, label) {
+  data.frame(
+    Data    = label,
+    N       = length(x),
+    Min     = min(x),
+    Q1      = quantile(x, 0.25, names = FALSE),
+    Median  = median(x),
+    Mean    = mean(x),
+    Q3      = quantile(x, 0.75, names = FALSE),
+    Max     = max(x),
+    SD      = sd(x),
+    Skew    = skewness(x),
+    Kurtosis = moments::kurtosis(x)
+  )
+}
+
+tabel_deskriptif <- rbind(
+  deskriptif(harian,       "Harian (1926–2025)"),
+  deskriptif(tahunan_vals, "Tahunan (1926–2025)")
+)
+
+tabel_deskriptif[, 3:11] <- round(tabel_deskriptif[, 3:11], 3)
+rownames(tabel_deskriptif) <- NULL
+
+kable(tabel_deskriptif,
+      caption = "Statistik Deskriptif Sunspot: Harian vs Tahunan (1926–2025)")
+```
+
 ```{r}
 seasonplot(ts_tahunan, 
            s = 11, 
            main = "Seasonal Plot of Sunspot (11-Year Cycle)", 
-           ylab = "Jumlah Sunspot",
-           xlab = "Tahun ke- dalam Siklus",
+           ylab = "Sunspot",
+           xlab = "Year in the Cycle",
            year.labels = TRUE, 
            col = rainbow(10), 
            pch = 19)
@@ -233,6 +309,10 @@ summary(model5)
 model6<-Arima(train_log, order = c(2, 0, 1), seasonal = list(order = c(0, 1, 1), period = 11))
 summary(model6)
 ```
+```{r}
+checkresiduals(model6)
+```
+
 ```{r}
 data.frame(
   Model = c("Model1", "Model2", "Model3", "Model4", "Model5", "Model6"),
@@ -880,8 +960,99 @@ t.test(sisaan_ets, mu = 0)
 Box.test((sisaan_ets)^2, type = "Ljung-Box", lag = 22)
 ```
 ```{r}
-acf(residuals(model_ets), lag.max = 30)
+acf(residuals(model_ets), lag.max = 55)
+pacf(residuals(model_ets), lag.max = 55)
 ```
+
+```{r}
+res_ets    <- residuals(model_ets)
+res_ets_ts <- ts(as.numeric(res_ets), frequency = 5)
+
+model_auto <- auto.arima(res_ets_ts,
+                          seasonal      = TRUE,
+                          stepwise      = FALSE,
+                          approximation = FALSE)
+
+summary(model_auto)
+lmtest::coeftest(model_auto)
+AIC(model_auto)
+
+res_auto <- residuals(model_auto)
+Box.test(res_auto,   type = "Ljung", lag = 10)
+Box.test(res_auto,   type = "Ljung", lag = 22)
+Box.test(res_auto^2, type = "Ljung", lag = 22)
+shapiro.test(res_auto)
+t.test(res_auto, mu = 0)
+
+AIC(model_auto)
+```
+```{r}
+res_ets <- residuals(model_ets)
+res_ets_ts <- ts(as.numeric(res_ets), frequency = 5)
+model_res_ets_v1 <- Arima(res_ets_ts, 
+                            order = c(0, 0, 1),
+                            seasonal = list(order = c(0, 0, 2), period = 5),
+                            include.mean = FALSE)
+
+summary(model_res_ets_v1)
+lmtest::coeftest(model_res_ets_v1)
+
+res_v1 <- residuals(model_res_ets_v1)
+Box.test(res_v1,   type = "Ljung", lag = 10)
+Box.test(res_v1,   type = "Ljung", lag = 22)
+Box.test(res_v1^2, type = "Ljung", lag = 22)
+shapiro.test(res_v1)
+t.test(res_v1, mu = 0)
+
+AIC(model_res_ets_v1)
+```
+```{r}
+model_res_ets_v2 <- Arima(res_ets_ts,
+                            order    = c(0, 0, 2),
+                            seasonal = list(order = c(0, 0, 2), period = 5),
+                            include.mean = FALSE)
+summary(model_res_ets_v2)
+lmtest::coeftest(model_res_ets_v2)
+res_v2 <- residuals(model_res_ets_v2)
+Box.test(res_v2,   type = "Ljung", lag = 10)
+Box.test(res_v2,   type = "Ljung", lag = 22)
+Box.test(res_v2^2, type = "Ljung", lag = 22)
+shapiro.test(res_v2)
+t.test(res_v2, mu = 0)
+AIC(model_res_ets_v2)
+```
+```{r}
+model_res_ets_v3 <- Arima(res_ets_ts,
+                            order    = c(0, 0, 3),
+                            seasonal = list(order = c(0, 0, 2), period = 5),
+                            include.mean = FALSE)
+summary(model_res_ets_v3)
+lmtest::coeftest(model_res_ets_v3)
+res_v3 <- residuals(model_res_ets_v3)
+Box.test(res_v3,   type = "Ljung", lag = 10)
+Box.test(res_v3,   type = "Ljung", lag = 22)
+Box.test(res_v3^2, type = "Ljung", lag = 22)
+shapiro.test(res_v3)
+t.test(res_v3, mu = 0)
+AIC(model_res_ets_v3)
+```
+
+```{r}
+model_res_ets_v4 <- Arima(res_ets_ts,
+                            order    = c(0, 0, 4),
+                            seasonal = list(order = c(0, 0, 2), period = 5),
+                            include.mean = FALSE)
+summary(model_res_ets_v4)
+lmtest::coeftest(model_res_ets_v4)
+res_v4 <- residuals(model_res_ets_v4)
+Box.test(res_v4,   type = "Ljung", lag = 10)
+Box.test(res_v4,   type = "Ljung", lag = 22)
+Box.test(res_v4^2, type = "Ljung", lag = 22)
+shapiro.test(res_v4)
+t.test(res_v4, mu = 0)
+AIC(model_res_ets_v4)
+```
+
 ```{r}
 res_ets <- residuals(model_ets)
 res_ets_ts <- ts(as.numeric(res_ets), frequency = 5)
@@ -1133,7 +1304,7 @@ pred_tbats_hybrid <- as.numeric(fc_tbats$mean) + as.numeric(fc_res$mean)
 
 fc_ets   <- forecast::forecast(model_ets, h = length(test_data))
 fc_res_e <- forecast::forecast(model_res_ets_v5, h = length(test_data))
-pred_ets_hybrid <- as.numeric(fc_ets$mean) + as.numeric(fc_res_e$mean)
+pred_ets_hybrid <- pmax(as.numeric(fc_ets$mean) + as.numeric(fc_res_e$mean), 0)
 
 ramalan_dummy <- forecast::forecast(model6_dummy, 
                                      h = length(test_data),
@@ -1282,146 +1453,6 @@ kable(tabel_diag_tahunan,
 ```
 ETS melanggar asumsi galat saling bebas. SARIMA melanggar asumsi galat menyebar normal. TBATS (s=11) melanggar asumsi galat saling bebas. TBATS (s=11 & 5.5) melanggar asumsi galat saling bebas di dua kali siklus 5.5. Fourier K=2 memenuhi semua asumsi galat. 
 
-# Cross-Validation
-```{r}
-y        <- as.numeric(train_data)
-t_y      <- as.numeric(time(train_data))
-n        <- length(y)
-h        <- 20                
-min_orig <- 40               
-
-origins  <- min_orig:(n - h)
-n_folds  <- length(origins)
-
-model_names <- c("SARIMA", "Fourier_K1", "Fourier_K2", "ETS", 
-                 "HoltWinters", "TBATS_11", "TBATS_11_5.5", "SeasonalNaive",
-                 "SARIMA_Dummy", "TBATS_Hybrid", "ETS_Hybrid")
-errors_cv <- matrix(NA, n_folds, length(model_names))
-colnames(errors_cv) <- model_names
-
-
-for (k in seq_along(origins)) {
-  origin    <- origins[k]
-  tr        <- ts(y[1:origin], start = t_y[1], frequency = 1)
-  actual_h1 <- y[origin + 1]
-  t_idx     <- 1:origin
-  
-  fit_s <- tryCatch(forecast::Arima(log(tr), order = c(2,0,1),
-                          seasonal = list(order = c(0,1,1), period = 11)),
-                    error = function(e) NULL)
-  if (!is.null(fit_s)) {
-    fc <- forecast::forecast(fit_s, h = h) 
-    errors_cv[k, 1] <- actual_h1 - exp(fc$mean[1])
-  }
-  
-  fr_tr_k1 <- cbind(sin(2*pi*t_idx/11), cos(2*pi*t_idx/11))
-  fr_fu_k1 <- cbind(sin(2*pi*(origin+1)/11), cos(2*pi*(origin+1)/11))
-  fit_f1 <- tryCatch(forecast::auto.arima(tr, xreg = fr_tr_k1, seasonal = FALSE),
-                     error = function(e) NULL)
-  if (!is.null(fit_f1)) {
-    fc <- forecast::forecast(fit_f1, h = h, xreg = fr_fu_k1)
-    errors_cv[k, 2] <- actual_h1 - fc$mean[1]
-  }
-  
-  fr_tr_k2 <- cbind(sin(2*pi*t_idx/11), cos(2*pi*t_idx/11),
-                    sin(4*pi*t_idx/11), cos(4*pi*t_idx/11))
-  fr_fu_k2 <- cbind(sin(2*pi*(origin+1)/11), cos(2*pi*(origin+1)/11),
-                    sin(4*pi*(origin+1)/11), cos(4*pi*(origin+1)/11))
-  fit_f2 <- tryCatch(forecast::auto.arima(tr, xreg = fr_tr_k2, seasonal = FALSE),
-                     error = function(e) NULL)
-  if (!is.null(fit_f2)) {
-    fc <- forecast::forecast(fit_f2, h = h, xreg = fr_fu_k2) 
-    errors_cv[k, 3] <- actual_h1 - fc$mean[1]
-  }
-  
-  tr_ts11 <- ts(tr, frequency = 11)
-  fit_e <- tryCatch(forecast::ets(tr_ts11, model = "ZZZ"), error = function(e) NULL)
-  if (!is.null(fit_e)) {
-    fc <- forecast::forecast(fit_e, h = h) 
-    errors_cv[k, 4] <- actual_h1 - fc$mean[1]
-  }
-  
-  fit_h <- tryCatch(stats::HoltWinters(tr_ts11, seasonal = "additive"),
-                    error = function(e) NULL)
-  if (!is.null(fit_h)) {
-    fc <- forecast::forecast(fit_h, h = h) 
-    errors_cv[k, 5] <- actual_h1 - fc$mean[1]
-  }
-  
-  fit_t1 <- tryCatch(forecast::tbats(tr, seasonal.periods = 11), error = function(e) NULL)
-  if (!is.null(fit_t1)) {
-    fc <- forecast::forecast(fit_t1, h = h) 
-    errors_cv[k, 6] <- actual_h1 - fc$mean[1]
-  }
-  
-  fit_t2 <- tryCatch(forecast::tbats(tr, seasonal.periods = c(11, 5.5)), error = function(e) NULL)
-  if (!is.null(fit_t2)) {
-    fc <- forecast::forecast(fit_t2, h = h) 
-    errors_cv[k, 7] <- actual_h1 - fc$mean[1]
-  }
-  
-  fit_sn <- forecast::snaive(tr_ts11, h = h)
-  errors_cv[k, 8] <- actual_h1 - fit_sn$mean[1]
-  
-  fit_sd <- tryCatch(forecast::Arima(log(tr), order = c(2,0,1),
-                        seasonal = list(order = c(0,1,1), period = 11),
-                        xreg = as.numeric(t_y[1:origin] == 1955)),
-                  error = function(e) NULL)
-  if (!is.null(fit_sd)) {
-    fc <- forecast::forecast(fit_sd, h = h, xreg = rep(0, h))
-    errors_cv[k, 9] <- actual_h1 - exp(fc$mean[1])
-  }
-  
-  if (!is.null(fit_t2)) {
-    fit_th <- tryCatch({
-      res_tb <- residuals(fit_t2)
-      res_tb_ts <- ts(as.numeric(res_tb), frequency = 5)
-      ar <- forecast::auto.arima(res_tb_ts, seasonal = TRUE,
-                                   stepwise = FALSE, approximation = FALSE)
-      fc_tb <- forecast::forecast(fit_t2, h = h)
-      fc_ar <- forecast::forecast(ar, h = h)
-      as.numeric(fc_tb$mean[1]) + as.numeric(fc_ar$mean[1])
-    }, error = function(e) NULL)
-    if (!is.null(fit_th)) {
-      errors_cv[k, 10] <- actual_h1 - fit_th
-    }
-  }
-  
-  if (!is.null(fit_e)) {
-    fit_eh <- tryCatch({
-      res_e <- residuals(fit_e)
-      res_e_ts <- ts(as.numeric(res_e), frequency = 5)
-      ar <- forecast::Arima(res_e_ts, order = c(0,0,4),
-                             seasonal = list(order = c(0,0,2), period = 5),
-                             fixed = c(0, NA, NA, NA, NA, NA),
-                             include.mean = FALSE)
-      fc_ets <- forecast::forecast(fit_e, h = h)
-      fc_ar  <- forecast::forecast(ar, h = h)
-      as.numeric(fc_ets$mean[1]) + as.numeric(fc_ar$mean[1])
-    }, error = function(e) NULL)
-    if (!is.null(fit_eh)) {
-      errors_cv[k, 11] <- actual_h1 - fit_eh
-    }
-  }
-  
-  if (k %% 5 == 0) cat("Fold", k, "/", n_folds, "selesai...\n")
-}
-
-naive_mae_train <- mean(abs(diff(y, lag = 11)))
-
-cv_summary <- data.frame(
-  Model    = model_names,
-  MAE_CV   = apply(errors_cv, 2, function(x) mean(abs(x), na.rm = TRUE)),
-  RMSE_CV  = apply(errors_cv, 2, function(x) sqrt(mean(x^2, na.rm = TRUE)))
-)
-cv_summary$MASE_CV <- round(cv_summary$MAE_CV / naive_mae_train, 3)
-cv_summary$RMSE_CV <- round(cv_summary$RMSE_CV, 3)
-cv_summary$MAE_CV  <- round(cv_summary$MAE_CV, 3)
-cv_summary <- cv_summary[order(cv_summary$MASE_CV), ]
-rownames(cv_summary) <- NULL
-
-kable(cv_summary, caption = "Perbandingan Kinerja Model Berdasarkan Cross-Validation")
-```
 
 # Plot
 ```{r}
@@ -1481,7 +1512,7 @@ yrs_test <- as.numeric(time(test_data))
 
 preds_2 <- list(
   "SARIMA(2,0,1)(0,1,1)[11]" = as.numeric(prediksi_asli), 
-  "ETS-ARIMA hybrid"         = as.numeric(pred_ets_hybrid)
+  "ETS-SARIMA hybrid"         = as.numeric(pred_ets_hybrid)
 )
 
 long_2 <- do.call(rbind, lapply(names(preds_2), function(nm)
@@ -1500,6 +1531,44 @@ ggplot() +
   theme_minimal(base_size = 11) +
   theme(legend.position = "bottom")
 ```
+```{r}
+ggplot() +
+  geom_line(data = dh, aes(Year, Nilai), linewidth = 1.2, color = "black") +
+  geom_line(data = long_2, aes(Year, Nilai, color = Model), linewidth = 0.9) +
+  geom_vline(aes(xintercept = max(as.numeric(time(train_data))), 
+                 linetype = "Batas Train/Test"), 
+             color = "red", show.legend = TRUE) +
+  labs(title    = "SARIMA(2,0,1)(0,1,1)[11] vs ETS-ARIMA hybrid",
+       subtitle = "Garis hitam = aktual; garis berwarna = prediksi (2006–2025)",
+       x = "Tahun", y = "Sunspot", color = NULL, linetype = NULL) +
+  theme_minimal(base_size = 11) +
+  theme(legend.position = "bottom") +
+  guides(
+    color = guide_legend(order = 1, override.aes = list(linetype = "solid")),
+    linetype = guide_legend(order = 2, override.aes = list(color = "red", linetype = "dotted"))
+  )
+```
+
+```{r}
+ggplot() +
+  geom_line(data = dh, aes(Year, Nilai), 
+            linewidth = 1.2, linetype = "solid", color = "black") +
+  geom_line(data = long_2, aes(Year, Nilai, linetype = Model), 
+            linewidth = 0.9, color = "black") +
+  geom_vline(xintercept = max(as.numeric(time(train_data))),
+             linetype = "dashed", color = "grey40") +
+  labs(title    = "SARIMA(2,0,1)(0,1,1)[11] vs ETS-SARIMA hybrid",
+       subtitle = "Garis tebal solid = aktual; garis berwarna = prediksi (2006–2025)",
+       x = "Tahun", y = "Sunspot", linetype = NULL) +
+  theme_minimal(base_size = 11) +
+  theme(legend.position = "bottom") +
+  scale_linetype_manual(
+    values = c("SARIMA(2,0,1)(0,1,1)[11]" = "dashed",
+               "ETS-SARIMA hybrid"         = "dotted"),
+    guide = guide_legend(override.aes = list(linewidth = 1))
+  )
+```
+
 ```{r}
 ggplot() +
   geom_line(data = dh,     aes(Year, Nilai), linewidth = 1, color = "black") +
@@ -1565,5 +1634,159 @@ ggplot() +
   ) +
   theme_minimal(base_size = 11) +
   theme(legend.position = "bottom")
+```
+# Forecasting
+```{r}
+library(forecast)
+
+h <- 11
+
+fc_ets <- forecast::forecast(model_ets, h = h)
+fc_res <- forecast::forecast(model_res_ets_v5, h = h)
+
+pred_hybrid <- as.numeric(fc_ets$mean) + as.numeric(fc_res$mean)
+
+se_ets   <- (as.numeric(fc_ets$upper[, 2]) - as.numeric(fc_ets$lower[, 2])) / (2 * 1.96)
+se_res   <- (as.numeric(fc_res$upper[, 2]) - as.numeric(fc_res$lower[, 2])) / (2 * 1.96)
+se_comb  <- sqrt(se_ets^2 + se_res^2)
+
+ci_lower <- pred_hybrid - 1.96 * se_comb
+ci_upper <- pred_hybrid + 1.96 * se_comb
+
+tahun_forecast <- 2026:2036
+
+tabel_forecast <- data.frame(
+  Tahun    = tahun_forecast,
+  Ramalan  = round(pred_hybrid, 2),
+  CI_bawah = round(ci_lower, 2),
+  CI_atas  = round(ci_upper, 2)
+)
+
+print(tabel_forecast)
+
+plot(ts_sunspot,
+     type = "l", col = "black", lwd = 1.5,
+     xlim = c(1926, 2036),
+     ylim = c(0, max(c(ts_sunspot, ci_upper)) + 20),
+     main = "Peramalan Sunspot 2026–2036 (ETS-SARIMA Hybrid)",
+     xlab = "Tahun", ylab = "Jumlah Sunspot")
+
+polygon(c(tahun_forecast, rev(tahun_forecast)),
+        c(ci_lower, rev(ci_upper)),
+        col = rgb(0, 0, 1, 0.2), border = NA)
+
+lines(tahun_forecast, pred_hybrid, col = "blue", lwd = 2, lty = 2)
+abline(v = 2025.5, col = "red", lty = 3, lwd = 1.5)
+
+legend("topleft",
+       legend = c("Data Aktual", "Ramalan", "Batas 95%", "Akhir Data"),
+       col    = c("black", "blue", "blue", "red"),
+       lty    = c(1, 2, 1, 3),
+       lwd    = c(1.5, 2, 10, 1.5),
+       fill   = c(NA, NA, rgb(0, 0, 1, 0.2), NA),
+       border = NA, bty = "n")
+```
+
+```{r}
+h <- 11
+
+fc_ets <- forecast::forecast(model_ets, h = h)
+fc_res <- forecast::forecast(model_res_ets_v5, h = h)
+
+pred_hybrid <- as.numeric(fc_ets$mean) + as.numeric(fc_res$mean)
+
+se_ets  <- (as.numeric(fc_ets$upper[, 2]) - as.numeric(fc_ets$lower[, 2])) / (2 * 1.96)
+se_res  <- (as.numeric(fc_res$upper[, 2]) - as.numeric(fc_res$lower[, 2])) / (2 * 1.96)
+se_comb <- sqrt(se_ets^2 + se_res^2)
+
+ci_lower <- pred_hybrid - 1.96 * se_comb
+ci_upper <- pred_hybrid + 1.96 * se_comb
+
+tahun_forecast <- 2026:2036
+
+fc_hybrid <- structure(
+  list(
+    mean  = ts(pred_hybrid, start = 2026, frequency = 1),
+    lower = cbind(`80%` = pred_hybrid - 1.28 * se_comb,
+                  `95%` = ci_lower),
+    upper = cbind(`80%` = pred_hybrid + 1.28 * se_comb,
+                  `95%` = ci_upper),
+    level = c(80, 95),
+    x     = ts_sunspot,
+    method = "ETS-SARIMA Hybrid",
+    series = "Sunspot"
+  ),
+  class = "forecast"
+)
+
+autoplot(fc_hybrid) +
+  labs(title = "Peramalan Sunspot 2026–2036 (ETS-SARIMA Hybrid)",
+       x = "Tahun", y = "Jumlah Sunspot") +
+  theme_minimal()
+```
+```{r}
+library(forecast)
+
+h <- 33
+
+fc_ets <- forecast::forecast(model_ets, h = h)
+fc_res <- forecast::forecast(model_res_ets_v5, h = h)
+
+pred_hybrid <- as.numeric(fc_ets$mean) + as.numeric(fc_res$mean)
+
+se_ets   <- (as.numeric(fc_ets$upper[, 2]) - as.numeric(fc_ets$lower[, 2])) / (2 * 1.96)
+se_res   <- (as.numeric(fc_res$upper[, 2]) - as.numeric(fc_res$lower[, 2])) / (2 * 1.96)
+se_comb  <- sqrt(se_ets^2 + se_res^2)
+
+ci_lower <- pred_hybrid - 1.96 * se_comb
+ci_upper <- pred_hybrid + 1.96 * se_comb
+
+tahun_forecast <- 2026:(2025 + h)
+
+tabel_forecast <- data.frame(
+  Tahun    = tahun_forecast,
+  Ramalan  = round(pred_hybrid, 2),
+  CI_bawah = round(ci_lower, 2),
+  CI_atas  = round(ci_upper, 2)
+)
+
+print(tabel_forecast)
+
+peak_idx <- which(diff(sign(diff(pred_hybrid))) == -2) + 1
+tabel_puncak <- data.frame(
+  Tahun_Puncak = tahun_forecast[peak_idx],
+  Nilai        = round(pred_hybrid[peak_idx], 2),
+  CI_atas      = round(ci_upper[peak_idx], 2)
+)
+cat("\nPuncak siklus yang terdeteksi:\n")
+print(tabel_puncak)
+
+plot(ts_sunspot,
+     type = "l", col = "black", lwd = 1.5,
+     xlim = c(1926, 2058),
+     ylim = c(0, max(c(ts_sunspot, ci_upper)) + 20),
+     main = "Peramalan Sunspot 2026–2058 (ETS-SARIMA Hybrid)",
+     xlab = "Tahun", ylab = "Jumlah Sunspot")
+
+polygon(c(tahun_forecast, rev(tahun_forecast)),
+        c(ci_lower, rev(ci_upper)),
+        col = rgb(0, 0, 1, 0.15), border = NA)
+
+lines(tahun_forecast, pred_hybrid, col = "blue", lwd = 2, lty = 2)
+points(tahun_forecast[peak_idx], pred_hybrid[peak_idx],
+       col = "darkred", pch = 19, cex = 1.3)
+text(tahun_forecast[peak_idx], pred_hybrid[peak_idx] + 15,
+     labels = tahun_forecast[peak_idx], col = "darkred", cex = 0.8, font = 2)
+
+abline(v = 2025.5, col = "red", lty = 3, lwd = 1.5)
+
+legend("topleft",
+       legend = c("Data Aktual", "Ramalan", "Batas 95%", "Puncak Siklus", "Akhir Data"),
+       col    = c("black", "blue", "blue", "darkred", "red"),
+       lty    = c(1, 2, 1, NA, 3),
+       pch    = c(NA, NA, NA, 19, NA),
+       lwd    = c(1.5, 2, 10, NA, 1.5),
+       fill   = c(NA, NA, rgb(0, 0, 1, 0.15), NA, NA),
+       border = NA, bty = "n")
 ```
 
