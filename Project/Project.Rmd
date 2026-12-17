@@ -215,6 +215,14 @@ tseries::adf.test(train_data)
 ```
 # Penanganan Ragam Tidak Stasioner
 ```{r}
+lambda_opt <- BoxCox.lambda(as.numeric(train_data), method = "guerrero")
+lambda_opt
+
+cat("Lambda optimal  :", round(lambda_opt, 4), "\n")
+cat("Selisih         :", round(abs(lambda_opt - 0), 4), "\n")
+```
+
+```{r}
 train_log <- log(train_data)
 test_log <- log(test_data)
 

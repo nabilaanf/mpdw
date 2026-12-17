@@ -25,6 +25,7 @@ library(rugarch)
 library(moments)
 library(e1071)
 library(caret)
+library(greybox)
 ```
 
 Syntax di atas memuat package yang digunakan dalam analisis.
@@ -524,7 +525,7 @@ H1: parameter ≠ 0 (signifikan)
 
 - Model 6: seluruh parameter signifikan (ar1, ar2, ma1, dan sma1 dengan p \< 0,05).
 
-Model 6 memiliki AIC terkecil sekaligus seluruh parameternya signifikan, sehingga SARIMA(2,0,1)(0,1,1)[11] dipilih sebagai model terbaik.
+Model 6 memiliki AICc terkecil sekaligus seluruh parameternya signifikan, sehingga SARIMA(2,0,1)(0,1,1)[11] dipilih sebagai model terbaik.
 Persamaan model dengan koefisien dugaannya:
 
 (1 − 1,2520B + 0,6211B²)(1 − B¹¹) ln(Yₜ) = (1 − 0,6040B)(1 − 0,4132B¹¹) eₜ
@@ -671,11 +672,11 @@ lmtest::coeftest(overfit_sma)
 ```
 
 ```{r}
-c(Model_Awal = AIC(model6), 
-  Overfit_AR3 = AIC(overfit_ar), 
-  Overfit_MA1 = AIC(overfit_ma), 
-  Overfit_SAR2 = AIC(overfit_sar), 
-  Overfit_SMA1 = AIC(overfit_sma))
+c(Model_Awal = AICc(model6), 
+  Overfit_AR3 = AICc(overfit_ar), 
+  Overfit_MA1 = AICc(overfit_ma), 
+  Overfit_SAR2 = AICc(overfit_sar), 
+  Overfit_SMA1 = AICc(overfit_sma))
 ```
 
 Overfitting dilakukan dengan menambah satu orde pada setiap komponen Model 6, untuk memeriksa apakah ada model yang lebih baik:
@@ -688,9 +689,9 @@ Overfitting dilakukan dengan menambah satu orde pada setiap komponen Model 6, un
 
 - SARIMA(2,0,1)(0,1,2)[11]: menambah orde SMA
 
-Setiap model diuji signifikansi parameternya dengan coeftest(), lalu nilai AIC-nya dibandingkan dengan Model 6.
+Setiap model diuji signifikansi parameternya dengan coeftest(), lalu nilai AICc-nya dibandingkan dengan Model 6.
 
-Seluruh model overfitting memiliki AIC lebih besar dan memiliki parameter yang tidak signifikan.
+Seluruh model overfitting memiliki AICc lebih besar dan memiliki parameter yang tidak signifikan.
 Dengan demikian, SARIMA(2,0,1)(0,1,1)[11] tetap menjadi model terbaik.
 
 # Akurasi Data Uji Model SARIMA
@@ -925,7 +926,7 @@ model_auto <- auto.arima(res_ets_ts,
 
 summary(model_auto)
 lmtest::coeftest(model_auto)
-AIC(model_auto)
+AICc(model_auto)
 
 res_auto <- residuals(model_auto)
 Box.test(res_auto,   type = "Ljung", lag = 10)
@@ -933,8 +934,6 @@ Box.test(res_auto,   type = "Ljung", lag = 22)
 Box.test(res_auto^2, type = "Ljung", lag = 22)
 shapiro.test(res_auto)
 t.test(res_auto, mu = 0)
-
-AIC(model_auto)
 ```
 
 ## Kandidat Model SARIMA
@@ -957,7 +956,7 @@ Box.test(res_v1^2, type = "Ljung", lag = 22)
 shapiro.test(res_v1)
 t.test(res_v1, mu = 0)
 
-AIC(model_res_ets_v1)
+AICc(model_res_ets_v1)
 ```
 
 ```{r}
@@ -973,7 +972,7 @@ Box.test(res_v2,   type = "Ljung", lag = 22)
 Box.test(res_v2^2, type = "Ljung", lag = 22)
 shapiro.test(res_v2)
 t.test(res_v2, mu = 0)
-AIC(model_res_ets_v2)
+AICc(model_res_ets_v2)
 ```
 
 ```{r}
@@ -989,7 +988,7 @@ Box.test(res_v3,   type = "Ljung", lag = 22)
 Box.test(res_v3^2, type = "Ljung", lag = 22)
 shapiro.test(res_v3)
 t.test(res_v3, mu = 0)
-AIC(model_res_ets_v3)
+AICc(model_res_ets_v3)
 ```
 
 ```{r}
@@ -1005,7 +1004,7 @@ Box.test(res_v4,   type = "Ljung", lag = 22)
 Box.test(res_v4^2, type = "Ljung", lag = 22)
 shapiro.test(res_v4)
 t.test(res_v4, mu = 0)
-AIC(model_res_ets_v4)
+AICc(model_res_ets_v4)
 ```
 
 ```{r}
@@ -1027,7 +1026,7 @@ Box.test(res_v5^2, type = "Ljung", lag = 22)
 shapiro.test(res_v5)
 t.test(res_v5, mu = 0)
 
-AIC(model_res_ets_v5)
+AICc(model_res_ets_v5)
 ```
 
 Tahap 2: Kandidat Model SARIMA untuk Sisaan ETS
@@ -1043,7 +1042,13 @@ Model v5 memiliki AIC terkecil.
 Parameter ma2, ma3, ma4, dan sma2 signifikan pada taraf 5%, dan sma1 signifikan pada taraf 10% (p = 0,055).
 Seluruh asumsi sisaan terpenuhi:
 
-Ljung-Box lag 22: p = 0,672 Ljung-Box kuadrat: p = 0,482 Shapiro-Wilk: p = 0,873 t-test: p = 0,958
+- Ljung-Box lag 22: p = 0,672
+
+- Ljung-Box kuadrat: p = 0,482
+
+- Shapiro-Wilk: p = 0,873
+
+- t-test: p = 0,958
 
 Dengan demikian, model hybrid yang digunakan adalah ETS(A,N,A) + SARIMA(0,0,4)(0,0,2)[5] dengan ma1 = 0.
 
